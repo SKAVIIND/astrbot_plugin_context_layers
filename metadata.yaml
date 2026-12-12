@@ -1,0 +1,7 @@
+name: astrbot_plugin_context_layers
+desc: "单@提示词、图片占位替换、历史/当前消息分层：让主模型分清背景和当前问题"
+short_desc: "把历史标成背景，把当前消息标成任务"
+author: SKAVIIND
+version: 0.1.0
+display_name: 上下文分层
+astrbot_version: ">=4.26,<5"

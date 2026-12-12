@@ -1,0 +1,95 @@
+{
+  "basic": {
+    "type": "object",
+    "description": "基础",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用插件",
+        "default": true
+      },
+      "debug": {
+        "type": "bool",
+        "description": "调试日志",
+        "default": false
+      }
+    }
+  },
+  "empty_mention": {
+    "type": "object",
+    "description": "单 @ 提示词",
+    "hint": "覆盖 AstrBot 核心的单 @ 唤醒提示词；只改立即回复，不影响 60 秒等待下一条内容。",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用单 @ 提示词覆盖",
+        "default": true
+      },
+      "prompt": {
+        "type": "text",
+        "description": "提示词模板",
+        "default": "{sender} 艾特了你，但是没有说话，请你按照上下文自然响应。不要机械地询问对方想聊什么，也不要提到“用户没有输入内容”这件事。只输出要回复用户的内容。",
+        "hint": "{sender} 会替换成发送者昵称。"
+      }
+    }
+  },
+  "layering": {
+    "type": "object",
+    "description": "历史分层",
+    "hint": "把群聊上下文标成 background_context，并在末尾重复当前消息，减少模型回应最旧消息。",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用历史分层",
+        "default": true
+      },
+      "repeat_current": {
+        "type": "bool",
+        "description": "末尾重复当前消息",
+        "default": true
+      },
+      "instruction": {
+        "type": "text",
+        "description": "分层指令",
+        "default": "以上 background_context 仅用于理解语境。只回复 current_message 中的内容，不要回应背景中的旧消息，也不要把背景里的旧消息当作当前问题。"
+      }
+    }
+  },
+  "images": {
+    "type": "object",
+    "description": "图片占位替换",
+    "hint": "把请求里的 [图片]/[Image] 等占位符替换成已有转述；没有转述时使用固定文本，避免模型说“只能看到占位符”。",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用图片占位替换",
+        "default": true
+      },
+      "replace_current": {
+        "type": "bool",
+        "description": "替换当前消息",
+        "default": true
+      },
+      "replace_quoted": {
+        "type": "bool",
+        "description": "替换引用消息",
+        "default": true
+      },
+      "replace_history": {
+        "type": "bool",
+        "description": "替换历史上下文",
+        "default": true
+      },
+      "missing_text": {
+        "type": "string",
+        "description": "无转述时的当前图文本",
+        "default": "内容不可用"
+      },
+      "history_text": {
+        "type": "string",
+        "description": "历史图片占位文本",
+        "default": "历史图片"
+      }
+    }
+  }
+}
