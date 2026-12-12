@@ -5,3 +5,4 @@ author: SKAVIIND
 version: 0.1.0
 display_name: 上下文分层
 astrbot_version: ">=4.26,<5"
+repo: "https://github.com/SKAVIIND/astrbot_plugin_context_layers"
