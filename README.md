@@ -70,10 +70,13 @@ AstrBot 核心在“只有一个 @”时会先回一句，然后等待 60 秒下
 把群聊上下文块包成：
 
 ```text
-<background_context>
+<background_context count="N">
+历史上下文共 N 条
 ...
 </background_context>
 ```
+
+`count` 和“历史上下文共 N 条”由插件自动统计。
 
 并在请求末尾追加：
 
@@ -83,10 +86,11 @@ AstrBot 核心在“只有一个 @”时会先回一句，然后等待 60 秒下
 </current_message>
 
 <instruction>
-以上 background_context 仅用于理解语境。
-只回复 current_message 中的内容，不要回应背景中的旧消息。
+请根据以上上下文和当前消息自然回复。
 </instruction>
 ```
+
+不再强制“不要回应旧消息”或“只回复 current_message”；模型可以自然参考背景。
 
 只在群聊或存在群聊上下文时启用，私聊不会重复当前消息。
 

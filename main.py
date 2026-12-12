@@ -37,16 +37,13 @@ PLACEHOLDER_RE = re.compile(
     r"\[(?:图片(?:\(未识别\)|（未识别）)?|Image(?:\s*\(unrecognized\))?|历史图片：[^\]]*)\]",
     re.I,
 )
+HISTORY_LINE_RE = re.compile(r"^\s*\[[^\]\n]+/\d{1,2}:\d{2}:\d{2}\]:", re.M)
 DEFAULT_EMPTY_MENTION_PROMPT = (
     "{sender} 艾特了你，但是没有说话，请你按照上下文自然响应。"
     "不要机械地询问对方想聊什么，也不要提到“用户没有输入内容”这件事。"
     "只输出要回复用户的内容。"
 )
-DEFAULT_LAYER_INSTRUCTION = (
-    "以上 background_context 仅用于理解语境。"
-    "只回复 current_message 中的内容，不要回应背景中的旧消息，"
-    "也不要把背景里的旧消息当作当前问题。"
-)
+DEFAULT_LAYER_INSTRUCTION = "请根据以上上下文和当前消息自然回复。"
 
 
 @register(
@@ -357,6 +354,20 @@ class ContextLayersPlugin(Star):
             return result
         return value
 
+    def _count_history(self, text: str, req: Any) -> int:
+        count = len(HISTORY_LINE_RE.findall(text or ""))
+        if count:
+            return count
+        contexts = getattr(req, "contexts", None)
+        if isinstance(contexts, list):
+            return sum(
+                1
+                for item in contexts
+                if isinstance(item, dict)
+                and str(item.get("role", "")).lower() in ("user", "assistant")
+            )
+        return 0
+
     def _apply_layering(self, event: AstrMessageEvent, req: Any) -> None:
         try:
             is_group = bool(event.get_group_id())
@@ -368,6 +379,15 @@ class ContextLayersPlugin(Star):
             or DEFAULT_LAYER_INSTRUCTION
         ).strip()
         repeat = self._cfg_bool("layering", "repeat_current", True)
+        count_history = self._cfg_bool("layering", "count_history", True)
+        count_template = str(
+            self._cfg(
+                "layering",
+                "history_count_template",
+                "历史上下文共 {count} 条",
+            )
+            or "历史上下文共 {count} 条"
+        )
         prompt = getattr(req, "prompt", None)
         current = prompt if isinstance(prompt, str) else ""
 
@@ -387,7 +407,15 @@ class ContextLayersPlugin(Star):
                 "--- BEGIN CONTEXT ---" in text
                 or "Belows are group chat context" in text
             ) and "<background_context>" not in text:
-                wrapped = f"<background_context>\n{text.strip()}\n</background_context>"
+                count = self._count_history(text, req) if count_history else 0
+                attr = f' count="{count}"' if count_history else ""
+                prefix = ""
+                if count_history and count:
+                    prefix = count_template.replace("{count}", str(count)) + "\n"
+                wrapped = (
+                    f"<background_context{attr}>\n{prefix}{text.strip()}\n"
+                    "</background_context>"
+                )
                 try:
                     if isinstance(part, dict):
                         part["text"] = wrapped

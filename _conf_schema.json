@@ -51,7 +51,19 @@
       "instruction": {
         "type": "text",
         "description": "分层指令",
-        "default": "以上 background_context 仅用于理解语境。只回复 current_message 中的内容，不要回应背景中的旧消息，也不要把背景里的旧消息当作当前问题。"
+        "default": "请根据以上上下文和当前消息自然回复。"
+      },
+      "count_history": {
+        "type": "bool",
+        "description": "统计历史条数",
+        "default": true,
+        "hint": "在 background_context 上写入 count，并显示“历史上下文共 N 条”。"
+      },
+      "history_count_template": {
+        "type": "string",
+        "description": "历史条数文案",
+        "default": "历史上下文共 {count} 条",
+        "hint": "{count} 会替换成历史消息条数。"
       }
     }
   },
