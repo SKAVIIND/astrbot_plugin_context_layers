@@ -38,6 +38,22 @@ PLACEHOLDER_RE = re.compile(
     re.I,
 )
 HISTORY_LINE_RE = re.compile(r"^\s*\[[^\]\n]+/\d{1,2}:\d{2}:\d{2}\]:", re.M)
+GROUP_CONTEXT_BLOCK_RE = re.compile(
+    r"<system_reminder>\s*You are in a group chat\.\s*"
+    r"Belows are group chat context after your last reply:.*?"
+    r"---\s*END CONTEXT\s*---\s*</system_reminder>",
+    re.I | re.S,
+)
+BACKGROUND_CONTEXT_BLOCK_RE = re.compile(
+    r"<background_context[^>]*>.*?---\s*BEGIN CONTEXT\s*---.*?"
+    r"---\s*END CONTEXT\s*---.*?</background_context>",
+    re.I | re.S,
+)
+BEGIN_CONTEXT_RE = re.compile(r"---\s*BEGIN CONTEXT\s*---", re.I)
+END_CONTEXT_RE = re.compile(r"---\s*END CONTEXT\s*---", re.I)
+CONTEXT_LINE_RE = re.compile(
+    r"^\s*\[[^\]\n]+/\d{1,2}:\d{2}:\d{2}\]:\s*(.*)$"
+)
 DEFAULT_EMPTY_MENTION_PROMPT = (
     "{sender} 艾特了你，但是没有说话，请你按照上下文自然响应。"
     "不要机械地询问对方想聊什么，也不要提到“用户没有输入内容”这件事。"
@@ -193,6 +209,11 @@ class ContextLayersPlugin(Star):
     async def on_llm_request(self, event: AstrMessageEvent, req: Any):
         if not self._cfg_bool("basic", "enabled", True):
             return
+
+        if self._cfg_bool("layering", "enabled", True) and self._cfg_bool(
+            "layering", "strip_history_context", True
+        ):
+            self._strip_history_group_contexts(req)
 
         captions = (
             self._collect_captions(req)
@@ -354,6 +375,99 @@ class ContextLayersPlugin(Star):
             return result
         return value
 
+    @staticmethod
+    def _strip_group_context_text(text: str) -> str:
+        if not isinstance(text, str) or "BEGIN CONTEXT" not in text:
+            return text
+        cleaned = BACKGROUND_CONTEXT_BLOCK_RE.sub("", text)
+        cleaned = GROUP_CONTEXT_BLOCK_RE.sub("", cleaned)
+        if cleaned == text:
+            # 兜底：只有 BEGIN/END 但没有标准 system_reminder 外壳。
+            cleaned = re.sub(
+                r"<system_reminder>[^<]*Belows are group chat context.*?"
+                r"---\s*END CONTEXT\s*---\s*</system_reminder>",
+                "",
+                cleaned,
+                flags=re.I | re.S,
+            )
+        if cleaned == text:
+            return text
+        return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+    def _strip_history_group_contexts(self, req: Any) -> None:
+        contexts = getattr(req, "contexts", None)
+        if contexts is None:
+            return
+        processed = self._strip_contexts(contexts)
+        try:
+            req.contexts = processed
+        except Exception:
+            logger.debug("[context-layers] 清理历史群聊上下文失败", exc_info=True)
+
+    def _strip_contexts(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._strip_group_context_text(value)
+        if isinstance(value, list):
+            result_list = []
+            for item in value:
+                processed = self._strip_contexts(item)
+                if isinstance(processed, dict):
+                    if (
+                        processed.get("type") == "text"
+                        and processed.get("text") == ""
+                    ):
+                        continue
+                result_list.append(processed)
+            return result_list
+        if isinstance(value, dict):
+            result: Dict[str, Any] = {}
+            for key, item in value.items():
+                if key in ("text", "content"):
+                    result[key] = self._strip_contexts(item)
+                else:
+                    result[key] = item
+            return result
+        return value
+
+    @staticmethod
+    def _mark_part_temp(part: Any) -> None:
+        if isinstance(part, dict):
+            part["_no_save"] = True
+            return
+        marker = getattr(part, "mark_as_temp", None)
+        if callable(marker):
+            marker()
+
+    @staticmethod
+    def _drop_duplicate_current_line(text: str, current: str) -> str:
+        current_norm = " ".join((current or "").split())
+        if not current_norm or not BEGIN_CONTEXT_RE.search(text):
+            return text
+        lines = text.splitlines()
+        end_idx = None
+        for idx in range(len(lines) - 1, -1, -1):
+            if END_CONTEXT_RE.search(lines[idx]):
+                end_idx = idx
+                break
+        if end_idx is None:
+            return text
+        last_idx = None
+        for idx in range(end_idx - 1, -1, -1):
+            line = lines[idx]
+            if BEGIN_CONTEXT_RE.search(line) or "Belows are group chat" in line:
+                break
+            match = CONTEXT_LINE_RE.match(line)
+            if match:
+                last_idx = idx
+                break
+        if last_idx is None:
+            return text
+        content = " ".join(CONTEXT_LINE_RE.match(lines[last_idx]).group(1).split())
+        if content == current_norm or content.endswith(current_norm):
+            del lines[last_idx]
+            return "\n".join(lines)
+        return text
+
     def _count_history(self, text: str, req: Any) -> int:
         count = len(HISTORY_LINE_RE.findall(text or ""))
         if count:
@@ -378,7 +492,8 @@ class ContextLayersPlugin(Star):
             self._cfg("layering", "instruction", DEFAULT_LAYER_INSTRUCTION)
             or DEFAULT_LAYER_INSTRUCTION
         ).strip()
-        repeat = self._cfg_bool("layering", "repeat_current", True)
+        repeat = self._cfg_bool("layering", "repeat_current", False)
+        mark_temp = self._cfg_bool("layering", "mark_context_temp", True)
         count_history = self._cfg_bool("layering", "count_history", True)
         count_template = str(
             self._cfg(
@@ -403,36 +518,49 @@ class ContextLayersPlugin(Star):
             text = self._part_text(part)
             if not text:
                 continue
-            if (
-                "--- BEGIN CONTEXT ---" in text
+            is_group_context = (
+                bool(BEGIN_CONTEXT_RE.search(text))
                 or "Belows are group chat context" in text
-            ) and "<background_context>" not in text:
-                count = self._count_history(text, req) if count_history else 0
+                or (
+                    "<background_context" in text
+                    and bool(END_CONTEXT_RE.search(text))
+                )
+            )
+            if not is_group_context:
+                continue
+            updated = self._drop_duplicate_current_line(text, current)
+            if "<background_context>" not in updated and "<background_context " not in updated:
+                count = self._count_history(updated, req) if count_history else 0
                 attr = f' count="{count}"' if count_history else ""
                 prefix = ""
                 if count_history and count:
                     prefix = count_template.replace("{count}", str(count)) + "\n"
-                wrapped = (
-                    f"<background_context{attr}>\n{prefix}{text.strip()}\n"
+                updated = (
+                    f"<background_context{attr}>\n{prefix}{updated.strip()}\n"
                     "</background_context>"
                 )
+            if updated != text:
                 try:
                     if isinstance(part, dict):
-                        part["text"] = wrapped
+                        part["text"] = updated
                     else:
-                        part.text = wrapped
+                        part.text = updated
                 except Exception:
                     logger.debug("[context-layers] 包裹 background 失败", exc_info=True)
+            if mark_temp:
+                self._mark_part_temp(part)
 
         has_background = any(
-            "--- BEGIN CONTEXT ---" in self._part_text(part)
-            or "<background_context>" in self._part_text(part)
+            bool(BEGIN_CONTEXT_RE.search(self._part_text(part)))
+            or "<background_context" in self._part_text(part)
             for part in parts
         )
-        if not is_group and not has_background:
+        if not has_background:
             return
 
         if any("<current_message>" in self._part_text(part) for part in parts):
+            return
+        if not instruction:
             return
 
         if repeat and current.strip():
@@ -448,13 +576,9 @@ class ContextLayersPlugin(Star):
             return
         try:
             part = TextPart(text=block)
-            marker = getattr(part, "mark_as_temp", None)
-            if callable(marker):
-                marked = marker()
-                if marked is not None:
-                    part = marked
+            self._mark_part_temp(part)
             parts.append(part)
             if self._cfg_bool("basic", "debug", False):
-                logger.info("[context-layers] 已追加 current/instruction 分层")
+                logger.info("[context-layers] 已追加 instruction 分层")
         except Exception:
-            logger.debug("[context-layers] 追加 current 分层失败", exc_info=True)
+            logger.debug("[context-layers] 追加 instruction 分层失败", exc_info=True)

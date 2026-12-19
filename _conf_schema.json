@@ -36,17 +36,30 @@
   "layering": {
     "type": "object",
     "description": "历史分层",
-    "hint": "把群聊上下文标成 background_context，并在末尾重复当前消息，减少模型回应最旧消息。",
+    "hint": "把群聊上下文标成 background_context、统计条数，并让上下文只作为本次临时内容，不写回历史。",
     "items": {
       "enabled": {
         "type": "bool",
         "description": "启用历史分层",
         "default": true
       },
+      "strip_history_context": {
+        "type": "bool",
+        "description": "清理历史里的旧群聊上下文",
+        "default": true,
+        "hint": "发请求前删除历史消息中重复的 BEGIN CONTEXT 快照，只保留本次最新一份。"
+      },
+      "mark_context_temp": {
+        "type": "bool",
+        "description": "群聊上下文仅本次有效",
+        "default": true,
+        "hint": "标记为临时 part，不写回会话历史，避免上下文越积越多。"
+      },
       "repeat_current": {
         "type": "bool",
         "description": "末尾重复当前消息",
-        "default": true
+        "default": false,
+        "hint": "默认关闭以节省 token；关闭后只在末尾追加简短回复提示。"
       },
       "instruction": {
         "type": "text",
